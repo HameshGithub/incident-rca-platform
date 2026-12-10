@@ -22,7 +22,7 @@ These features will be added in later phases.
 - Java 25
 - Maven
 - AWS Lambda
-- AWS Bedrock (Claude Sonnet)
+- AWS Bedrock (Amazon Nova Micro)
 - AWS CloudWatch Logs
 - AWS SDK v2
 - Jackson
@@ -132,7 +132,7 @@ Create: `BedrockRcaService`
 
 Responsibilities:
 - Build RCA prompt
-- Call AWS Bedrock Claude Sonnet
+- Call the AWS Bedrock model configured by `BEDROCK_MODEL_ID` (for Nova Micro, `amazon.nova-micro-v1:0`)
 - Parse response
 
 Return: `RcaResponse`

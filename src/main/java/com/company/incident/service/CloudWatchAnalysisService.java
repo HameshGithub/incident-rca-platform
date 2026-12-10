@@ -45,10 +45,12 @@ public final class CloudWatchAnalysisService {
             throw new IllegalArgumentException("transactionId must not be blank");
         }
 
+        logger.debug("Querying {} CloudWatch log groups", logGroupNames.size());
         List<String> logMessages = new ArrayList<>();
         String filterPattern = "\"" + transactionId.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
         try {
             for (String logGroupName : logGroupNames) {
+                logger.debug("Querying CloudWatch log group: {}", logGroupName);
                 String nextToken = null;
                 String requestToken;
                 do {
@@ -61,12 +63,16 @@ public final class CloudWatchAnalysisService {
                     }
 
                     FilterLogEventsResponse response = cloudWatchLogsClient.filterLogEvents(request.build());
+                    logger.debug("CloudWatch log group {} returned {} events", logGroupName, response.events().size());
                     for (FilteredLogEvent event : response.events()) {
                         if (event.message() != null) {
                             logMessages.add(event.message());
                         }
                     }
                     nextToken = response.nextToken();
+                    if (nextToken != null && !nextToken.isBlank() && !nextToken.equals(requestToken)) {
+                        logger.debug("Fetching next page for CloudWatch log group: {}", logGroupName);
+                    }
                 } while (nextToken != null && !nextToken.isBlank() && !nextToken.equals(requestToken));
             }
         } catch (SdkException exception) {
@@ -86,6 +92,8 @@ public final class CloudWatchAnalysisService {
                 firstMatch(VALIDATION_PATTERN, combinedLogs, 0),
                 firstMatch(ENDPOINT_PATTERN, combinedLogs, 1)
         );
+        logger.debug("CloudWatch findings present: exception={}, validationError={}, endpoint={}",
+                result.exception() != null, result.validationError() != null, result.endpoint() != null);
         logger.atInfo()
                 .addKeyValue("transactionId", transactionId)
                 .addKeyValue("logCount", logMessages.size())

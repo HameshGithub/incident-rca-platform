@@ -42,6 +42,7 @@ public final class BedrockRcaService {
     }
 
     public RcaResponse analyze(BedrockRequest request) {
+        logger.debug("Preparing Bedrock RCA request");
         String prompt = promptBuilder.build(request);
         ConverseRequest converseRequest = ConverseRequest.builder()
                 .modelId(modelId)
@@ -57,6 +58,7 @@ public final class BedrockRcaService {
                 .build();
 
         try {
+            logger.info("Calling Bedrock model: {}", modelId);
             ConverseResponse response = bedrockRuntimeClient.converse(converseRequest);
             if (response == null || response.output() == null || response.output().message() == null) {
                 throw new IllegalArgumentException("Bedrock returned no message output");
@@ -68,9 +70,10 @@ public final class BedrockRcaService {
                     .orElseThrow(() -> new IllegalArgumentException("Bedrock returned no text content"));
             RcaResponse rcaResponse = objectMapper.readValue(responseText, RcaResponse.class);
             validate(rcaResponse);
+            logger.debug("Bedrock RCA response validated with {} evidence entries", rcaResponse.evidence().size());
             logger.atInfo()
                     .addKeyValue("incidentId", request.incidentId())
-                    .log("Bedrock RCA generated");
+                    .log("Bedrock RCA generated: {}", rcaResponse);
             return rcaResponse;
         } catch (SdkException | JsonProcessingException | IllegalArgumentException exception) {
             logger.atError()

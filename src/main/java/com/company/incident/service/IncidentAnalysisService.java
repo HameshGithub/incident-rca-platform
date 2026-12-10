@@ -3,8 +3,11 @@ package com.company.incident.service;
 import com.company.incident.model.BedrockRequest;
 import com.company.incident.model.IncidentRequest;
 import com.company.incident.model.RcaResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class IncidentAnalysisService {
+    private static final Logger logger = LoggerFactory.getLogger(IncidentAnalysisService.class);
     private final CloudWatchAnalysisService cloudWatchAnalysisService;
     private final BedrockRcaService bedrockRcaService;
 
@@ -17,9 +20,22 @@ public final class IncidentAnalysisService {
     }
 
     public RcaResponse analyze(IncidentRequest request) {
-        validate(request);
-        var findings = cloudWatchAnalysisService.analyze(request.transactionId());
-        return bedrockRcaService.analyze(new BedrockRequest(request.incidentId(), findings));
+        try {
+            validate(request);
+            logger.debug("Incident request validation passed");
+            logger.atInfo()
+                    .addKeyValue("incidentId", request.incidentId())
+                    .addKeyValue("transactionId", request.transactionId())
+                    .log("Starting incident analysis");
+            logger.info("Calling CloudWatch analysis service");
+            var findings = cloudWatchAnalysisService.analyze(request.transactionId());
+            logger.info("CloudWatch analysis service returned {} log events", findings.logMessages().size());
+            logger.info("Calling Bedrock RCA service");
+            return bedrockRcaService.analyze(new BedrockRequest(request.incidentId(), findings));
+        } catch (RuntimeException exception) {
+            logger.error("Incident analysis service failed", exception);
+            throw exception;
+        }
     }
 
     private static void validate(IncidentRequest request) {

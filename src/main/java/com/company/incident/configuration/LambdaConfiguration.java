@@ -5,6 +5,8 @@ import com.company.incident.service.BedrockRcaService;
 import com.company.incident.service.CloudWatchAnalysisService;
 import com.company.incident.service.IncidentAnalysisService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient;
 
@@ -13,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 public final class LambdaConfiguration {
+    private static final Logger logger = LoggerFactory.getLogger(LambdaConfiguration.class);
     private static final String LOG_GROUPS_VARIABLE = "INCIDENT_LOG_GROUPS";
     private static final String MODEL_ID_VARIABLE = "BEDROCK_MODEL_ID";
 
@@ -34,8 +37,12 @@ public final class LambdaConfiguration {
         }
         String modelId = requiredEnvironmentVariable(environment, MODEL_ID_VARIABLE);
 
+        logger.info("Initializing incident analysis with {} CloudWatch log groups", logGroupNames.size());
+        logger.debug("Configured CloudWatch log groups: {}", logGroupNames);
+        logger.debug("Configured Bedrock model: {}", modelId);
         CloudWatchLogsClient cloudWatchClient = CloudWatchLogsClient.builder().build();
         BedrockRuntimeClient bedrockClient = BedrockRuntimeClient.builder().build();
+        logger.debug("AWS clients initialized");
         return new IncidentAnalysisService(
                 new CloudWatchAnalysisService(cloudWatchClient, logGroupNames),
                 new BedrockRcaService(bedrockClient, modelId, new RcaPromptBuilder(), new ObjectMapper())
