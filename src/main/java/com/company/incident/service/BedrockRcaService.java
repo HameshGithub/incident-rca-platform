@@ -2,6 +2,8 @@ package com.company.incident.service;
 
 import com.company.incident.exception.BedrockInvocationException;
 import com.company.incident.model.BedrockRequest;
+import com.company.incident.model.ApiMetadata;
+import com.company.incident.model.CloudWatchAnalysisResult;
 import com.company.incident.model.RcaResponse;
 import com.company.incident.prompt.RcaPromptBuilder;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -39,10 +41,15 @@ public final class BedrockRcaService {
         this.modelId = modelId;
         this.promptBuilder = promptBuilder;
         this.objectMapper = objectMapper;
+        logger.info("BedrockRcaService initialized with model {}", modelId);
     }
 
     public RcaResponse analyze(BedrockRequest request) {
         logger.debug("Preparing Bedrock RCA request");
+        if (request == null) {
+            logger.error("Bedrock RCA validation failed: request is null");
+            throw new BedrockInvocationException("Unable to generate RCA for a null Bedrock request", null);
+        }
         String prompt = promptBuilder.build(request);
         ConverseRequest converseRequest = ConverseRequest.builder()
                 .modelId(modelId)
@@ -63,6 +70,7 @@ public final class BedrockRcaService {
             if (response == null || response.output() == null || response.output().message() == null) {
                 throw new IllegalArgumentException("Bedrock returned no message output");
             }
+
             String responseText = response.output().message().content().stream()
                     .map(ContentBlock::text)
                     .filter(text -> text != null && !text.isBlank())
@@ -85,7 +93,22 @@ public final class BedrockRcaService {
         }
     }
 
+    public RcaResponse generateRca(
+            CloudWatchAnalysisResult analysis,
+            ApiMetadata metadata
+    ) {
+        return analyze(new BedrockRequest(null, analysis, metadata));
+    }
+
+    public RcaResponse analyze(
+            CloudWatchAnalysisResult analysis,
+            ApiMetadata metadata
+    ) {
+        return generateRca(analysis, metadata);
+    }
+
     private static void validate(RcaResponse response) {
+        logger.debug("Validating Bedrock RCA response");
         if (response.rootCause() == null || response.rootCause().isBlank()) {
             throw new IllegalArgumentException("Bedrock response rootCause must not be blank");
         }
@@ -99,5 +122,6 @@ public final class BedrockRcaService {
         if (response.confidence() < 0 || response.confidence() > 100) {
             throw new IllegalArgumentException("Bedrock response confidence must be between 0 and 100");
         }
+        logger.debug("Bedrock RCA response validation passed");
     }
 }

@@ -18,10 +18,12 @@ public final class IncidentAnalysisLambdaHandler implements RequestHandler<Incid
 
     public IncidentAnalysisLambdaHandler() {
         this(LambdaConfiguration.createAnalysisService());
+        logger.info("IncidentAnalysisLambdaHandler initialized with Lambda configuration");
     }
 
     public IncidentAnalysisLambdaHandler(IncidentAnalysisService analysisService) {
         this.analysisService = analysisService;
+        logger.info("IncidentAnalysisLambdaHandler constructed");
     }
 
     @Override

@@ -36,15 +36,19 @@ public final class CloudWatchAnalysisService {
         this.cloudWatchLogsClient = cloudWatchLogsClient;
         this.logGroupNames = List.copyOf(logGroupNames);
         if (this.logGroupNames.isEmpty()) {
+            logger.error("CloudWatchAnalysisService initialization failed: log group list is empty");
             throw new IllegalArgumentException("At least one CloudWatch Log Group must be configured");
         }
+        logger.info("CloudWatchAnalysisService initialized with {} log groups", this.logGroupNames.size());
     }
 
     public CloudWatchAnalysisResult analyze(String transactionId) {
         if (transactionId == null || transactionId.isBlank()) {
+            logger.error("CloudWatch analysis validation failed: transactionId is blank");
             throw new IllegalArgumentException("transactionId must not be blank");
         }
 
+        logger.debug("Starting CloudWatch analysis step for transactionId={}", transactionId);
         logger.debug("Querying {} CloudWatch log groups", logGroupNames.size());
         List<String> logMessages = new ArrayList<>();
         String filterPattern = "\"" + transactionId.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
@@ -102,7 +106,10 @@ public final class CloudWatchAnalysisService {
     }
 
     private static String firstMatch(Pattern pattern, String input, int group) {
+        logger.debug("Searching log data with pattern: {}", pattern.pattern());
         Matcher matcher = pattern.matcher(input);
-        return matcher.find() ? matcher.group(group) : null;
+        String match = matcher.find() ? matcher.group(group) : null;
+        logger.debug("Log pattern match result: {}", match != null ? "found" : "not found");
+        return match;
     }
 }
