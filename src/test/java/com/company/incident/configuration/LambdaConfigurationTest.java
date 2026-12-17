@@ -16,6 +16,8 @@ import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient;
 import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClientBuilder;
 import software.amazon.awssdk.services.cloudwatchlogs.model.FilterLogEventsRequest;
 import software.amazon.awssdk.services.cloudwatchlogs.model.FilterLogEventsResponse;
+import software.amazon.awssdk.services.cloudwatch.CloudWatchClient;
+import software.amazon.awssdk.services.cloudwatch.CloudWatchClientBuilder;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.core.ResponseBytes;
@@ -42,9 +44,12 @@ class LambdaConfigurationTest {
         BedrockRuntimeClientBuilder bedrockBuilder = mock(BedrockRuntimeClientBuilder.class);
         S3Client s3Client = mock(S3Client.class);
         S3ClientBuilder s3Builder = mock(S3ClientBuilder.class);
+        CloudWatchClient metricsClient = mock(CloudWatchClient.class);
+        CloudWatchClientBuilder metricsBuilder = mock(CloudWatchClientBuilder.class);
         when(cloudWatchBuilder.build()).thenReturn(cloudWatchClient);
         when(bedrockBuilder.build()).thenReturn(bedrockClient);
         when(s3Builder.build()).thenReturn(s3Client);
+        when(metricsBuilder.build()).thenReturn(metricsClient);
         when(cloudWatchClient.filterLogEvents(any(FilterLogEventsRequest.class)))
                 .thenReturn(FilterLogEventsResponse.builder().build());
         when(s3Client.getObjectAsBytes(any(GetObjectRequest.class))).thenReturn(ResponseBytes.fromByteArray(
@@ -63,10 +68,12 @@ class LambdaConfigurationTest {
 
         try (var cloudWatchStatic = mockStatic(CloudWatchLogsClient.class);
              var bedrockStatic = mockStatic(BedrockRuntimeClient.class);
-             var s3Static = mockStatic(S3Client.class)) {
+             var s3Static = mockStatic(S3Client.class);
+             var metricsStatic = mockStatic(CloudWatchClient.class)) {
             cloudWatchStatic.when(CloudWatchLogsClient::builder).thenReturn(cloudWatchBuilder);
             bedrockStatic.when(BedrockRuntimeClient::builder).thenReturn(bedrockBuilder);
             s3Static.when(S3Client::builder).thenReturn(s3Builder);
+            metricsStatic.when(CloudWatchClient::builder).thenReturn(metricsBuilder);
 
             var service = LambdaConfiguration.createAnalysisService(Map.of(
                     "INCIDENT_LOG_GROUPS", "/app/logs", "BEDROCK_MODEL_ID", "  " + modelId + "  "));

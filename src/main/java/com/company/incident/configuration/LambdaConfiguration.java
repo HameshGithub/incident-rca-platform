@@ -3,6 +3,7 @@ package com.company.incident.configuration;
 import com.company.incident.prompt.RcaPromptBuilder;
 import com.company.incident.service.BedrockRcaService;
 import com.company.incident.service.CloudWatchAnalysisService;
+import com.company.incident.service.CloudWatchMetricsService;
 import com.company.incident.service.IncidentAnalysisService;
 import com.company.incident.service.MetadataService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient;
+import software.amazon.awssdk.services.cloudwatch.CloudWatchClient;
 import software.amazon.awssdk.services.s3.S3Client;
 
 import java.util.Arrays;
@@ -22,6 +24,11 @@ public final class LambdaConfiguration {
     private static final String MODEL_ID_VARIABLE = "BEDROCK_MODEL_ID";
     private static final String METADATA_BUCKET_VARIABLE = "API_METADATA_BUCKET";
     private static final String METADATA_KEY_VARIABLE = "API_METADATA_KEY";
+    private static final String REAL_METADATA_BUCKET_VARIABLE = "METADATA_BUCKET";
+    private static final String REAL_METADATA_FILE_VARIABLE = "METADATA_FILE";
+    private static final String METRICS_NAMESPACE_VARIABLE = "METRICS_NAMESPACE";
+    private static final String METRICS_FUNCTION_NAME_VARIABLE = "METRICS_FUNCTION_NAME";
+    private static final String METRICS_LOOKBACK_VARIABLE = "METRICS_LOOKBACK_MINUTES";
 
     private LambdaConfiguration() {
     }
@@ -42,20 +49,32 @@ public final class LambdaConfiguration {
             throw new IllegalStateException(LOG_GROUPS_VARIABLE + " must contain at least one Log Group name");
         }
         String modelId = requiredEnvironmentVariable(environment, MODEL_ID_VARIABLE);
-        String metadataBucket = environment.getOrDefault(METADATA_BUCKET_VARIABLE, MetadataService.DEFAULT_BUCKET);
-        String metadataKey = environment.getOrDefault(METADATA_KEY_VARIABLE, MetadataService.DEFAULT_KEY);
+        String metadataBucket = environment.getOrDefault(
+                REAL_METADATA_BUCKET_VARIABLE,
+                environment.getOrDefault(METADATA_BUCKET_VARIABLE, MetadataService.DEFAULT_BUCKET));
+        String metadataKey = environment.getOrDefault(
+                REAL_METADATA_FILE_VARIABLE,
+                environment.getOrDefault(METADATA_KEY_VARIABLE, MetadataService.DEFAULT_KEY));
+        String metricsNamespace = environment.getOrDefault(
+                METRICS_NAMESPACE_VARIABLE, CloudWatchMetricsService.DEFAULT_NAMESPACE).trim();
+        String metricsFunctionName = environment.getOrDefault(
+                METRICS_FUNCTION_NAME_VARIABLE, "incident-analysis-lambda").trim();
+        int metricsLookbackMinutes = metricsLookbackMinutes(environment);
 
         logger.info("Initializing incident analysis with {} CloudWatch log groups", logGroupNames.size());
         logger.debug("Configured CloudWatch log groups: {}", logGroupNames);
         logger.debug("Configured Bedrock model: {}", modelId);
         CloudWatchLogsClient cloudWatchClient = CloudWatchLogsClient.builder().build();
+        CloudWatchClient cloudWatchMetricsClient = CloudWatchClient.builder().build();
         BedrockRuntimeClient bedrockClient = BedrockRuntimeClient.builder().build();
         S3Client s3Client = S3Client.builder().build();
         logger.debug("AWS clients initialized");
         IncidentAnalysisService analysisService = new IncidentAnalysisService(
                 new CloudWatchAnalysisService(cloudWatchClient, logGroupNames),
                 new MetadataService(s3Client, metadataBucket, metadataKey),
-                new BedrockRcaService(bedrockClient, modelId, new RcaPromptBuilder(), new ObjectMapper())
+                new BedrockRcaService(bedrockClient, modelId, new RcaPromptBuilder(), new ObjectMapper()),
+                new CloudWatchMetricsService(
+                        cloudWatchMetricsClient, metricsNamespace, metricsFunctionName, metricsLookbackMinutes)
         );
         logger.info("Lambda analysis service configuration completed");
         return analysisService;
@@ -68,5 +87,24 @@ public final class LambdaConfiguration {
             throw new IllegalStateException("Required environment variable " + name + " is not configured");
         }
         return value.trim();
+    }
+
+    static int metricsLookbackMinutes(Map<String, String> environment) {
+        String value = environment.get(METRICS_LOOKBACK_VARIABLE);
+        if (value == null || value.isBlank()) {
+            return CloudWatchMetricsService.DEFAULT_LOOKBACK_MINUTES;
+        }
+        try {
+            int lookback = Integer.parseInt(value.trim());
+            if (lookback < 1 || lookback > 1440) {
+                throw new IllegalArgumentException(
+                        METRICS_LOOKBACK_VARIABLE + " must be between 1 and 1440 minutes");
+            }
+            return lookback;
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException(
+                    METRICS_LOOKBACK_VARIABLE + " must be an integer between 1 and 1440 minutes",
+                    exception);
+        }
     }
 }

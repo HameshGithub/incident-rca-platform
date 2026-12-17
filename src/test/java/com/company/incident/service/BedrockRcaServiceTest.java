@@ -17,6 +17,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -49,6 +50,47 @@ class BedrockRcaServiceTest {
     void rejectsMalformedModelResponse() {
         when(client.converse(any(ConverseRequest.class))).thenReturn(response("not json"));
 
+        assertThrows(BedrockInvocationException.class, () -> service.analyze(request));
+    }
+
+    @Test
+    void preservesObjectEvidenceAsJsonStringsWithoutChangingResponseSchema() throws Exception {
+        when(client.converse(any(ConverseRequest.class))).thenReturn(response("""
+                {"rootCause":"Missing accountNumber",
+                 "evidence":[{"source":"CloudWatch Logs","detail":"accountNumber is mandatory",\
+                 "context":{"endpoint":"/payments"}},"PaymentRequest requires accountNumber"],
+                 "recommendation":"Include accountNumber","confidence":80}
+                """));
+
+        var result = service.analyze(request);
+
+        var mapper = new ObjectMapper();
+        assertEquals(mapper.readTree("""
+                {"source":"CloudWatch Logs","detail":"accountNumber is mandatory",\
+                "context":{"endpoint":"/payments"}}
+                """), mapper.readTree(result.evidence().get(0)));
+        assertEquals("PaymentRequest requires accountNumber", result.evidence().get(1));
+        var json = mapper.valueToTree(result);
+        assertTrue(json.path("evidence").get(0).isTextual());
+        assertTrue(json.path("evidence").get(1).isTextual());
+        assertEquals("Missing accountNumber", json.path("rootCause").asText());
+        assertEquals("Include accountNumber", json.path("recommendation").asText());
+        assertEquals(80, json.path("confidence").asInt());
+        assertEquals(4, json.size());
+    }
+
+    @Test
+    void rejectsUnsupportedOrMissingEvidence() {
+        for (String evidence : List.of("null", "42", "[null]", "[{}]", "[123]", "[[]]", "[\" \"]", "[]")) {
+            when(client.converse(any(ConverseRequest.class))).thenReturn(response("""
+                    {"rootCause":"Missing field","evidence":%s,
+                     "recommendation":"Include the field","confidence":80}
+                    """.formatted(evidence)));
+            assertThrows(BedrockInvocationException.class, () -> service.analyze(request), evidence);
+        }
+        when(client.converse(any(ConverseRequest.class))).thenReturn(response("""
+                {"rootCause":"Missing field","recommendation":"Include the field","confidence":80}
+                """));
         assertThrows(BedrockInvocationException.class, () -> service.analyze(request));
     }
 

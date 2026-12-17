@@ -4,6 +4,7 @@ import com.company.incident.model.BedrockRequest;
 import com.company.incident.model.ApiMetadata;
 import com.company.incident.model.IncidentRequest;
 import com.company.incident.model.RcaResponse;
+import com.company.incident.model.CloudWatchMetricsResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -12,6 +13,7 @@ public final class IncidentAnalysisService {
     private final CloudWatchAnalysisService cloudWatchAnalysisService;
     private final BedrockRcaService bedrockRcaService;
     private final MetadataService metadataService;
+    private final CloudWatchMetricsService cloudWatchMetricsService;
 
     public IncidentAnalysisService(
             CloudWatchAnalysisService cloudWatchAnalysisService,
@@ -20,6 +22,7 @@ public final class IncidentAnalysisService {
         this.cloudWatchAnalysisService = cloudWatchAnalysisService;
         this.bedrockRcaService = bedrockRcaService;
         this.metadataService = null;
+        this.cloudWatchMetricsService = null;
         logger.info("IncidentAnalysisService initialized without metadata service");
     }
 
@@ -31,6 +34,7 @@ public final class IncidentAnalysisService {
         this.cloudWatchAnalysisService = cloudWatchAnalysisService;
         this.metadataService = metadataService;
         this.bedrockRcaService = bedrockRcaService;
+        this.cloudWatchMetricsService = null;
         logger.info("IncidentAnalysisService initialized with metadata service");
     }
 
@@ -40,6 +44,19 @@ public final class IncidentAnalysisService {
             MetadataService metadataService
     ) {
         this(cloudWatchAnalysisService, metadataService, bedrockRcaService);
+    }
+
+    public IncidentAnalysisService(
+            CloudWatchAnalysisService cloudWatchAnalysisService,
+            MetadataService metadataService,
+            BedrockRcaService bedrockRcaService,
+            CloudWatchMetricsService cloudWatchMetricsService
+    ) {
+        this.cloudWatchAnalysisService = cloudWatchAnalysisService;
+        this.metadataService = metadataService;
+        this.bedrockRcaService = bedrockRcaService;
+        this.cloudWatchMetricsService = cloudWatchMetricsService;
+        logger.info("IncidentAnalysisService initialized with metadata and metrics services");
     }
 
     public RcaResponse analyze(IncidentRequest request) {
@@ -58,11 +75,26 @@ public final class IncidentAnalysisService {
                 logger.info("Calling metadata service");
                 metadata = metadataService.getMetadata();
             }
+            CloudWatchMetricsResult metrics = null;
+            if (cloudWatchMetricsService != null) {
+                logger.info("Calling CloudWatch metrics service");
+                try {
+                    metrics = cloudWatchMetricsService.getMetrics();
+                } catch (RuntimeException exception) {
+                    logger.atWarn()
+                            .setCause(exception)
+                            .log("CloudWatch metrics retrieval failed; continuing without metrics");
+                }
+            }
             logger.info("Calling Bedrock RCA service");
             if (metadataService != null) {
-                return bedrockRcaService.generateRca(findings, metadata);
+                if (metrics == null) {
+                    return bedrockRcaService.generateRca(findings, metadata);
+                }
+                return bedrockRcaService.generateRca(findings, metadata, metrics);
             }
-            return bedrockRcaService.analyze(new BedrockRequest(request.incidentId(), findings));
+            return bedrockRcaService.analyze(
+                    new BedrockRequest(request.incidentId(), findings, null, metrics));
         } catch (RuntimeException exception) {
             logger.error("Incident analysis service failed", exception);
             throw exception;

@@ -6,7 +6,8 @@ import org.slf4j.LoggerFactory;
 public record BedrockRequest(
         String incidentId,
         CloudWatchAnalysisResult findings,
-        ApiMetadata metadata
+        ApiMetadata metadata,
+        CloudWatchMetricsResult metrics
 ) {
     private static final Logger logger = LoggerFactory.getLogger(BedrockRequest.class);
 
@@ -14,10 +15,19 @@ public record BedrockRequest(
         logger.debug("BedrockRequest created: incidentId={}, transactionId={}, metadataPresent={}",
                 incidentId,
                 findings == null ? null : findings.transactionId(),
-                metadata != null);
+                metadata != null,
+                metrics != null);
     }
 
     public BedrockRequest(String incidentId, CloudWatchAnalysisResult findings) {
-        this(incidentId, findings, null);
+        this(incidentId, findings, null, null);
+    }
+
+    public BedrockRequest(
+            String incidentId,
+            CloudWatchAnalysisResult findings,
+            ApiMetadata metadata
+    ) {
+        this(incidentId, findings, metadata, null);
     }
 }

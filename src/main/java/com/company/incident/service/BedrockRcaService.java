@@ -4,10 +4,14 @@ import com.company.incident.exception.BedrockInvocationException;
 import com.company.incident.model.BedrockRequest;
 import com.company.incident.model.ApiMetadata;
 import com.company.incident.model.CloudWatchAnalysisResult;
+import com.company.incident.model.CloudWatchMetricsResult;
 import com.company.incident.model.RcaResponse;
 import com.company.incident.prompt.RcaPromptBuilder;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.core.exception.SdkException;
@@ -76,7 +80,7 @@ public final class BedrockRcaService {
                     .filter(text -> text != null && !text.isBlank())
                     .findFirst()
                     .orElseThrow(() -> new IllegalArgumentException("Bedrock returned no text content"));
-            RcaResponse rcaResponse = objectMapper.readValue(responseText, RcaResponse.class);
+            RcaResponse rcaResponse = parseResponse(responseText);
             validate(rcaResponse);
             logger.debug("Bedrock RCA response validated with {} evidence entries", rcaResponse.evidence().size());
             logger.atInfo()
@@ -97,7 +101,15 @@ public final class BedrockRcaService {
             CloudWatchAnalysisResult analysis,
             ApiMetadata metadata
     ) {
-        return analyze(new BedrockRequest(null, analysis, metadata));
+        return generateRca(analysis, metadata, null);
+    }
+
+    public RcaResponse generateRca(
+            CloudWatchAnalysisResult analysis,
+            ApiMetadata metadata,
+            CloudWatchMetricsResult metrics
+    ) {
+        return analyze(new BedrockRequest(null, analysis, metadata, metrics));
     }
 
     public RcaResponse analyze(
@@ -105,6 +117,28 @@ public final class BedrockRcaService {
             ApiMetadata metadata
     ) {
         return generateRca(analysis, metadata);
+    }
+
+    private RcaResponse parseResponse(String responseText) throws JsonProcessingException {
+        JsonNode response = objectMapper.readTree(responseText);
+        if (!(response instanceof ObjectNode object)
+                || !(object.get("evidence") instanceof ArrayNode evidence)) {
+            throw new IllegalArgumentException("Bedrock response must contain an evidence array");
+        }
+        boolean normalized = false;
+        for (int index = 0; index < evidence.size(); index++) {
+            JsonNode item = evidence.get(index);
+            if (item.isObject() && !item.isEmpty()) {
+                evidence.set(index, objectMapper.getNodeFactory().textNode(objectMapper.writeValueAsString(item)));
+                normalized = true;
+            } else if (!item.isTextual()) {
+                throw new IllegalArgumentException("Bedrock evidence entries must be strings or non-empty objects");
+            }
+        }
+        if (normalized) {
+            logger.warn("Bedrock returned object evidence entries; preserved them as JSON strings");
+        }
+        return objectMapper.treeToValue(object, RcaResponse.class);
     }
 
     private static void validate(RcaResponse response) {
