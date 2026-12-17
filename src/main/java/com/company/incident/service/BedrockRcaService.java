@@ -125,6 +125,7 @@ public final class BedrockRcaService {
                 || !(object.get("evidence") instanceof ArrayNode evidence)) {
             throw new IllegalArgumentException("Bedrock response must contain an evidence array");
         }
+        object.remove("cloudWatchMetrics");
         boolean normalized = false;
         for (int index = 0; index < evidence.size(); index++) {
             JsonNode item = evidence.get(index);

@@ -16,6 +16,7 @@ import software.amazon.awssdk.services.cloudwatch.model.CloudWatchException;
 import software.amazon.awssdk.services.cloudwatch.model.StatusCode;
 import software.amazon.awssdk.services.cloudwatch.model.StandardUnit;
 import software.amazon.awssdk.core.exception.SdkClientException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -75,9 +76,14 @@ class CloudWatchMetricsServiceTest {
                     query.metricStat().metric().dimensions().get(0).name());
             assertEquals("incident-analysis-lambda",
                     query.metricStat().metric().dimensions().get(0).value());
-            assertEquals(query.id().equals("duration") ? StandardUnit.MILLISECONDS : StandardUnit.COUNT,
+            assertEquals(query.metricStat().metric().metricName().equals("Duration")
+                            ? StandardUnit.MILLISECONDS : StandardUnit.COUNT,
                     query.metricStat().unit());
         }
+        var sampleQuery = request.getValue().metricDataQueries().stream()
+                .filter(query -> query.id().equals("duration_samples")).findFirst().orElseThrow();
+        assertEquals("Duration", sampleQuery.metricStat().metric().metricName());
+        assertEquals("SampleCount", sampleQuery.metricStat().stat());
     }
 
     @Test
@@ -202,5 +208,107 @@ class CloudWatchMetricsServiceTest {
         assertEquals(List.of(new MetricPoint(NOW, 10.0)), result.series().get(0).points());
         assertNull(result.errorRatePercent());
         assertTrue(result.diagnostics().contains("SDK error"));
+    }
+
+    @Test
+    void summarizesTotalsAndDurationWeightedByDurationSampleCounts() {
+        CloudWatchClient client = mock(CloudWatchClient.class);
+        Instant earlier = NOW.minusSeconds(60);
+        when(client.getMetricData(any(GetMetricDataRequest.class))).thenReturn(GetMetricDataResponse.builder()
+                .metricDataResults(
+                        MetricDataResult.builder().id("invocations").timestamps(NOW, earlier)
+                                .values(9.0, 1.0).build(),
+                        MetricDataResult.builder().id("errors").timestamps(earlier, NOW)
+                                .values(0.0, 2.0).build(),
+                        MetricDataResult.builder().id("duration").timestamps(NOW, earlier)
+                                .values(200.0, 1000.0).build(),
+                        MetricDataResult.builder().id("duration_samples").timestamps(earlier, NOW)
+                                .values(1.0, 9.0).build())
+                .build());
+        var service = new CloudWatchMetricsService(client, "AWS/Lambda", "function", 60,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        var summary = service.getMetrics().summary();
+        assertEquals("AWS/Lambda", summary.namespace());
+        assertEquals("function", summary.functionName());
+        assertEquals(60, summary.lookbackMinutes());
+        assertEquals(MetricsCollectionStatus.AVAILABLE, summary.status());
+        assertEquals(10.0, summary.invocations());
+        assertEquals(2.0, summary.errors());
+        assertEquals(20.0, summary.errorRatePercent());
+        assertEquals(280.0, summary.averageDurationMs());
+        assertEquals("Milliseconds", summary.unit());
+    }
+
+    @Test
+    void returnsNullForMissingOrIncompleteSummaryValues() {
+        CloudWatchClient client = mock(CloudWatchClient.class);
+        when(client.getMetricData(any(GetMetricDataRequest.class)))
+                .thenReturn(GetMetricDataResponse.builder().metricDataResults(
+                        MetricDataResult.builder().id("invocations").timestamps(NOW).values(10.0).build(),
+                        MetricDataResult.builder().id("errors").statusCode(StatusCode.PARTIAL_DATA)
+                                .timestamps(NOW).values(1.0).build(),
+                        MetricDataResult.builder().id("duration").timestamps(NOW).values(200.0).build(),
+                        MetricDataResult.builder().id("duration_samples").timestamps(NOW.minusSeconds(60))
+                                .values(1.0).build()).build())
+                .thenReturn(GetMetricDataResponse.builder().build())
+                .thenThrow(SdkClientException.builder().message("unavailable").build());
+        var service = new CloudWatchMetricsService(client, "AWS/Lambda", "function", 60,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        var partial = service.getMetrics().summary();
+        assertEquals(10.0, partial.invocations());
+        assertNull(partial.errors());
+        assertNull(partial.errorRatePercent());
+        assertNull(partial.averageDurationMs());
+        var empty = service.getMetrics().summary();
+        assertEquals(MetricsCollectionStatus.NO_DATA, empty.status());
+        assertNull(empty.invocations());
+        assertNull(empty.errors());
+        assertNull(empty.errorRatePercent());
+        assertNull(empty.averageDurationMs());
+        var failed = service.getMetrics().summary();
+        assertEquals(MetricsCollectionStatus.FETCH_FAILED, failed.status());
+        assertEquals(60, failed.lookbackMinutes());
+        assertNull(failed.invocations());
+        assertNull(failed.errors());
+        assertNull(failed.errorRatePercent());
+        assertNull(failed.averageDurationMs());
+    }
+
+    @Test
+    void reportsZeroOnlyWhenObservedAndHandlesMismatchedPeriods() {
+        CloudWatchClient client = mock(CloudWatchClient.class);
+        when(client.getMetricData(any(GetMetricDataRequest.class)))
+                .thenReturn(GetMetricDataResponse.builder().metricDataResults(
+                        MetricDataResult.builder().id("invocations").timestamps(NOW).values(0.0).build(),
+                        MetricDataResult.builder().id("errors").timestamps(NOW).values(0.0).build()).build())
+                .thenReturn(GetMetricDataResponse.builder().metricDataResults(
+                        MetricDataResult.builder().id("invocations").timestamps(NOW).values(2.0).build(),
+                        MetricDataResult.builder().id("errors").timestamps(NOW.minusSeconds(60))
+                                .values(1.0).build()).build());
+        var service = new CloudWatchMetricsService(client, "AWS/Lambda", "function", 60,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        var zero = service.getMetrics().summary();
+        assertEquals(0.0, zero.invocations());
+        assertEquals(0.0, zero.errors());
+        assertNull(zero.errorRatePercent());
+        var mismatch = service.getMetrics().summary();
+        assertEquals(2.0, mismatch.invocations());
+        assertEquals(1.0, mismatch.errors());
+        assertNull(mismatch.errorRatePercent());
+    }
+
+    @Test
+    void serializesUnavailableNumericFieldsAsJsonNull() {
+        CloudWatchClient client = mock(CloudWatchClient.class);
+        when(client.getMetricData(any(GetMetricDataRequest.class)))
+                .thenReturn(GetMetricDataResponse.builder().build());
+        var service = new CloudWatchMetricsService(client, "AWS/Lambda", "function", 60,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        var json = new ObjectMapper().valueToTree(service.getMetrics().summary());
+        assertEquals("NO_DATA", json.path("status").asText());
+        for (String field : List.of("invocations", "errors", "errorRatePercent", "averageDurationMs")) {
+            assertTrue(json.has(field));
+            assertTrue(json.get(field).isNull());
+        }
     }
 }

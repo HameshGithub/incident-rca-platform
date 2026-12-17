@@ -1,6 +1,7 @@
 package com.company.incident.service;
 
 import com.company.incident.model.CloudWatchMetricsResult;
+import com.company.incident.model.CloudWatchMetricsSummary;
 import com.company.incident.model.MetricPoint;
 import com.company.incident.model.MetricSeries;
 import com.company.incident.model.MetricsCollectionStatus;
@@ -99,11 +100,12 @@ public final class CloudWatchMetricsService {
         MetricDataQuery invocations = metricQuery("invocations", "Invocations", "Sum");
         MetricDataQuery errors = metricQuery("errors", "Errors", "Sum");
         MetricDataQuery duration = metricQuery("duration", "Duration", "Average");
+        MetricDataQuery durationSamples = metricQuery("duration_samples", "Duration", "SampleCount");
 
         GetMetricDataRequest request = GetMetricDataRequest.builder()
                 .startTime(startTime)
                 .endTime(endTime)
-                .metricDataQueries(invocations, errors, duration)
+                .metricDataQueries(invocations, errors, duration, durationSamples)
                 .build();
 
         Map<String, List<MetricDataResult>> results = new HashMap<>();
@@ -126,6 +128,8 @@ public final class CloudWatchMetricsService {
             MetricSeries invocationsSeries = mapSeries(results.get("invocations"), "Invocations", "Sum", "Count");
             MetricSeries errorsSeries = mapSeries(results.get("errors"), "Errors", "Sum", "Count");
             MetricSeries durationSeries = mapSeries(results.get("duration"), "Duration", "Average", "Milliseconds");
+            MetricSeries durationSampleSeries =
+                    mapSeries(results.get("duration_samples"), "Duration", "SampleCount", "Count");
 
             List<MetricSeries> series = List.of(invocationsSeries, errorsSeries, durationSeries);
             boolean hasData = series.stream().anyMatch(item -> !item.points().isEmpty());
@@ -141,6 +145,8 @@ public final class CloudWatchMetricsService {
                     : hasData
                             ? "Observed CloudWatch data points in the selected 60-second-period window"
                             : "No CloudWatch data points were returned for the selected window";
+            CloudWatchMetricsSummary summary = summarize(startTime, endTime, status, results,
+                    invocationsSeries, errorsSeries, durationSeries, durationSampleSeries);
 
             logger.atInfo()
                     .addKeyValue("namespace", namespace)
@@ -157,7 +163,7 @@ public final class CloudWatchMetricsService {
             }
             return new CloudWatchMetricsResult(
                     namespace, "FunctionName", dimensionValue, startTime, endTime,
-                    status, series, errorRate, diagnostics);
+                    status, series, errorRate, diagnostics, summary);
         } catch (AwsServiceException exception) {
             String errorCode = "Unknown";
             if (exception.awsErrorDetails() != null && exception.awsErrorDetails().errorCode() != null) {
@@ -204,7 +210,69 @@ public final class CloudWatchMetricsService {
         }
         return new CloudWatchMetricsResult(namespace, "FunctionName", dimensionValue,
                 startTime, endTime, MetricsCollectionStatus.FETCH_FAILED,
-                hasData ? series : List.of(), null, diagnostics);
+                hasData ? series : List.of(), null, diagnostics, failureSummary());
+    }
+
+    public CloudWatchMetricsSummary failureSummary() {
+        return new CloudWatchMetricsSummary(namespace, dimensionValue, lookbackMinutes,
+                MetricsCollectionStatus.FETCH_FAILED, null, null, null, null, "Milliseconds");
+    }
+
+    private CloudWatchMetricsSummary summarize(
+            Instant startTime,
+            Instant endTime,
+            MetricsCollectionStatus status,
+            Map<String, List<MetricDataResult>> results,
+            MetricSeries invocations,
+            MetricSeries errors,
+            MetricSeries duration,
+            MetricSeries durationSamples
+    ) {
+        Double totalInvocations = isIncomplete(results.get("invocations")) ? null : total(invocations);
+        Double totalErrors = isIncomplete(results.get("errors")) ? null : total(errors);
+        Double errorRate = totalInvocations == null || totalErrors == null
+                ? null : calculateErrorRate(invocations, errors);
+        Double averageDuration = isIncomplete(results.get("duration"))
+                || isIncomplete(results.get("duration_samples"))
+                ? null : weightedAverage(duration, durationSamples);
+        int windowMinutes = Math.toIntExact(java.time.Duration.between(startTime, endTime).toMinutes());
+        return new CloudWatchMetricsSummary(namespace, dimensionValue, windowMinutes, status,
+                totalInvocations, totalErrors, errorRate, averageDuration, "Milliseconds");
+    }
+
+    private static Double total(MetricSeries series) {
+        Set<Instant> timestamps = new HashSet<>();
+        double sum = 0;
+        for (MetricPoint point : series.points()) {
+            if (!timestamps.add(point.timestamp()) || !Double.isFinite(point.value()) || point.value() < 0) {
+                return null;
+            }
+            sum += point.value();
+        }
+        return timestamps.isEmpty() || !Double.isFinite(sum) ? null : sum;
+    }
+
+    private static Double weightedAverage(MetricSeries averages, MetricSeries samples) {
+        if (total(samples) == null || total(averages) == null) {
+            return null;
+        }
+        Map<Instant, Double> weights = new HashMap<>();
+        samples.points().forEach(point -> weights.put(point.timestamp(), point.value()));
+        if (weights.size() != averages.points().size()) {
+            return null;
+        }
+        double weightedSum = 0;
+        double totalSamples = 0;
+        for (MetricPoint point : averages.points()) {
+            Double weight = weights.get(point.timestamp());
+            if (weight == null || weight <= 0) {
+                return null;
+            }
+            weightedSum += point.value() * weight;
+            totalSamples += weight;
+        }
+        double average = weightedSum / totalSamples;
+        return Double.isFinite(average) ? average : null;
     }
 
     private void logSeries(MetricSeries series, MetricsCollectionStatus status, boolean incomplete) {

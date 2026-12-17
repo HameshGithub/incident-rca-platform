@@ -236,6 +236,22 @@ Response:
 
 `confidence` must be an integer between `0` and `100`.
 
+When metrics collection is configured, the response also includes
+`cloudWatchMetrics` with `namespace`, `functionName`, `lookbackMinutes`, `status`,
+`invocations`, `errors`, `errorRatePercent`, `averageDurationMs`, and `unit`.
+The object is populated from CloudWatch, not from Bedrock output. The example
+above omits it because responses without a metrics service retain the Phase 1
+shape.
+
+Invocation and error values are sums of observed 60-second `Sum` datapoints in
+the selected window. Error rate is available only when both series have matching
+periods and total invocations are positive. Duration is the weighted mean of
+the per-period `Average` datapoints using CloudWatch Duration `SampleCount`;
+it is unavailable when these series do not match. Numeric values are `null`
+when unavailable or incomplete, not assumed zero. `unit` is `Milliseconds`
+for `averageDurationMs`; invocations and errors are counts and error rate is a
+percentage. `AVAILABLE` may include individually unavailable values.
+
 ## Environment Configuration
 
 | Environment variable | Required | Description |
@@ -274,6 +290,7 @@ Phase 2 uses `GetMetricData` for three AWS/Lambda metrics with a 60-second perio
 | `Invocations` | `Sum` | Count |
 | `Errors` | `Sum` | Count |
 | `Duration` | `Average` | Milliseconds |
+| `Duration` | `SampleCount` | Count of duration samples (queried with Milliseconds unit) |
 
 The initial proof query targets:
 
@@ -316,6 +333,9 @@ filter on the standard Lambda units `Count` and `Milliseconds`.
    Check its datapoint entries and `CloudWatch metrics collection completed` summary.
    The AWS request ID associates the entries with the invocation. No metrics are
    fabricated when data is absent or retrieval fails.
+7. Inspect the Lambda test response's `cloudWatchMetrics` object. Confirm its
+   `status` and values against CloudWatch Metrics for the same function and
+   lookback window. A missing or late series can result in `null` values.
 
 The existing log workflow continues to use `INCIDENT_LOG_GROUPS`.
 `LOG_GROUP_NAME` is a separate environment setting and is not used by the

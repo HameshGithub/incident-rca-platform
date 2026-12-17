@@ -54,6 +54,17 @@ class BedrockRcaServiceTest {
     }
 
     @Test
+    void ignoresMetricsInventedByModel() {
+        when(client.converse(any(ConverseRequest.class))).thenReturn(response("""
+                {"rootCause":"Missing accountNumber","evidence":["ValidationException found"],
+                 "recommendation":"Include accountNumber","confidence":80,
+                 "cloudWatchMetrics":{"namespace":"invented","invocations":999}}
+                """));
+        var result = service.analyze(request);
+        org.junit.jupiter.api.Assertions.assertNull(result.cloudWatchMetrics());
+    }
+
+    @Test
     void preservesObjectEvidenceAsJsonStringsWithoutChangingResponseSchema() throws Exception {
         when(client.converse(any(ConverseRequest.class))).thenReturn(response("""
                 {"rootCause":"Missing accountNumber",

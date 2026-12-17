@@ -5,6 +5,7 @@ import com.company.incident.model.ApiMetadata;
 import com.company.incident.model.IncidentRequest;
 import com.company.incident.model.RcaResponse;
 import com.company.incident.model.CloudWatchMetricsResult;
+import com.company.incident.model.CloudWatchMetricsSummary;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -76,25 +77,32 @@ public final class IncidentAnalysisService {
                 metadata = metadataService.getMetadata();
             }
             CloudWatchMetricsResult metrics = null;
+            CloudWatchMetricsSummary metricsSummary = null;
             if (cloudWatchMetricsService != null) {
                 logger.info("Calling CloudWatch metrics service");
                 try {
                     metrics = cloudWatchMetricsService.getMetrics();
+                    metricsSummary = metrics.summary();
                 } catch (RuntimeException exception) {
                     logger.atWarn()
                             .setCause(exception)
                             .log("CloudWatch metrics retrieval failed; continuing without metrics");
+                    metricsSummary = cloudWatchMetricsService.failureSummary();
                 }
             }
             logger.info("Calling Bedrock RCA service");
+            RcaResponse response;
             if (metadataService != null) {
                 if (metrics == null) {
-                    return bedrockRcaService.generateRca(findings, metadata);
+                    response = bedrockRcaService.generateRca(findings, metadata);
+                } else {
+                    response = bedrockRcaService.generateRca(findings, metadata, metrics);
                 }
-                return bedrockRcaService.generateRca(findings, metadata, metrics);
+            } else {
+                response = bedrockRcaService.analyze(
+                        new BedrockRequest(request.incidentId(), findings, null, metrics));
             }
-            return bedrockRcaService.analyze(
-                    new BedrockRequest(request.incidentId(), findings, null, metrics));
+            return response.withCloudWatchMetrics(metricsSummary);
         } catch (RuntimeException exception) {
             logger.error("Incident analysis service failed", exception);
             throw exception;
